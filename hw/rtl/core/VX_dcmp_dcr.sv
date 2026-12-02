@@ -13,6 +13,8 @@
 
 `include "VX_define.vh"
 
+`ifdef VX_CFG_EXT_DCMP_ENABLE
+
 // DCMP.LD's weight LUT: VX_DCR_DCMP_LUT0..3, entry 4i+k in byte k of LUTi.
 // It snoops the core's DCR requests and never answers them. The host writes it
 // before a launch, so reset does not clear it, as in SimX.
@@ -38,3 +40,5 @@ module VX_dcmp_dcr import VX_gpu_pkg::*; (
     assign lut = lut_r;
 
 endmodule
+
+`endif

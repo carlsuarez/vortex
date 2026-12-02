@@ -13,6 +13,8 @@
 
 `include "VX_define.vh"
 
+`ifdef VX_CFG_EXT_DCMP_ENABLE
+
 // The LSU block's DCMP.LD path. A request keeps its lanes' rs2 scales in a slot
 // whose index the caller carries to the response; the response's bytes then
 // go through VX_dcmp_decode, and the slot is freed on the request's last
@@ -115,3 +117,5 @@ module VX_dcmp_unit import VX_gpu_pkg::*; #(
     assign rsp_ready_in = enable;
 
 endmodule
+
+`endif
