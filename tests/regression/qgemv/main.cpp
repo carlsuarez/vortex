@@ -78,6 +78,7 @@ vx_buffer_h x_qs_buffer = nullptr;
 vx_buffer_h x_d_buffer = nullptr;
 vx_buffer_h x_bsums_buffer = nullptr;
 vx_buffer_h x16_buffer = nullptr;
+vx_buffer_h w_sc_buffer = nullptr;
 vx_buffer_h y_buffer = nullptr;
 vx_queue_h  queue   = nullptr;
 vx_module_h module_ = nullptr;
@@ -121,13 +122,14 @@ static void parse_args(int argc, char **argv) {
       known = true;
     }
   }
-  // tcu decodes in software, dcmp with DCMP.LD (4-bit LUT formats only)
+  // tcu decodes in software, dcmp with DCMP.LD (the 4-bit LUT formats) or DCMP.R3 (Q3_K)
   const bool lut4 = (wtype == GGML_TYPE_Q4_0 || wtype == GGML_TYPE_IQ4_NL || wtype == GGML_TYPE_MXFP4);
-  const bool supported = (engine == "scalar") || (engine == "tcu" && (lut4 || wtype == GGML_TYPE_Q8_0)) ||
-                         (engine == "dcmp" && lut4);
+  const bool q3k = (wtype == GGML_TYPE_Q3_K);
+  const bool supported = (engine == "scalar") || (engine == "tcu" && (lut4 || q3k || wtype == GGML_TYPE_Q8_0)) ||
+                         (engine == "dcmp" && (lut4 || q3k));
   if (!known || !supported) {
     std::cout << "Error: implemented so far: --engine scalar for q8_0|q4_0|iq4_nl|mxfp4|q4_k|q3_k, "
-                 "tcu for q8_0|q4_0|iq4_nl|mxfp4, dcmp for q4_0|iq4_nl|mxfp4" << std::endl;
+                 "tcu for q8_0|q4_0|iq4_nl|mxfp4|q3_k, dcmp for q4_0|iq4_nl|mxfp4|q3_k" << std::endl;
     exit(-1);
   }
   if (wtype == GGML_TYPE_Q4_K || wtype == GGML_TYPE_Q3_K) {
@@ -153,6 +155,7 @@ void cleanup() {
     if (x_d_buffer)  vx_buffer_release(x_d_buffer);
     if (x_bsums_buffer) vx_buffer_release(x_bsums_buffer);
     if (x16_buffer)  vx_buffer_release(x16_buffer);
+    if (w_sc_buffer) vx_buffer_release(w_sc_buffer);
     if (y_buffer)    vx_buffer_release(y_buffer);
     if (kernel)  vx_kernel_release(kernel);
     if (module_) vx_module_release(module_);
@@ -171,7 +174,7 @@ static void upload(vx_buffer_h* buffer, uint64_t* addr, const void* data, uint64
 // Split ggml's weight blocks into the planes the kernels read (host/repack.h). The scale
 // plane is raw bytes: fp16 bits for most formats, one E8M0 byte per block for MXFP4.
 static void repack_weights(const void* blocks, size_t nblocks, std::vector<uint8_t>& qs,
-                           std::vector<uint8_t>& d) {
+                           std::vector<uint8_t>& d, std::vector<uint8_t>& sc) {
   auto fp16_scales = [&] {
     d.resize(nblocks * sizeof(uint16_t));
     return reinterpret_cast<uint16_t*>(d.data());
@@ -211,6 +214,15 @@ static void repack_weights(const void* blocks, size_t nblocks, std::vector<uint8
   }
   case GGML_TYPE_Q3_K: {
     const auto* src = static_cast<const Q3K_Block*>(blocks);
+    if (engine != "scalar") {
+      const size_t recs = size_t(M) * (K / Q3K_REC_WEIGHTS);
+      qs.resize(recs * 2 * Q3K_REC_WORDS * sizeof(uint32_t));
+      sc.resize(recs * 3);
+      d.resize(nblocks * sizeof(uint16_t));
+      repack_q3_k_dcmp(src, M, K, reinterpret_cast<uint32_t*>(qs.data()), sc.data(),
+                       reinterpret_cast<uint16_t*>(d.data()));
+      break;
+    }
     qs.resize(nblocks * sizeof(src->qs));
     d.resize(nblocks * sizeof(Q3K_Meta));
     repack_q3_k(src, nblocks, qs.data(), reinterpret_cast<Q3K_Meta*>(d.data()));
@@ -248,11 +260,12 @@ static double nmse(const float* ref, const float* out, size_t n) {
   return err / norm;
 }
 
-// The fp16 activations the tcu and dcmp engines multiply: ggml's dequantized Q8_0 vector. For
-// the nibble formats each 32-block is interleaved as (j, j+16), the order a byte's two nibbles
-// land in a fragment register, so the weights keep their ggml layout.
+// The fp16 activations the tcu and dcmp engines multiply: ggml's dequantized activation vector
+// (Q8_0, or Q8_K for the K-quants). For the nibble formats each 32-block is interleaved as
+// (j, j+16), the order a byte's two nibbles land in a fragment register, so the weights keep
+// their ggml layout; the Q8_0 and Q3_K planes are in order already.
 static std::vector<uint16_t> make_x16(const std::vector<float>& x) {
-  const bool nibbles = (wtype != GGML_TYPE_Q8_0);
+  const bool nibbles = (wtype != GGML_TYPE_Q8_0) && (wtype != GGML_TYPE_Q3_K);
   std::vector<uint16_t> x16(x.size());
   for (size_t i = 0; i < x.size(); ++i) {
     size_t b = i / 32, j = i % 32;
@@ -262,12 +275,17 @@ static std::vector<uint16_t> make_x16(const std::vector<float>& x) {
   return x16;
 }
 
-// DCMP.LD's LUT for the weight format: the same int8 tables the kernels decode with
+// The DCMP LUT for the weight format: the same int8 tables the kernels decode with
 static const int8_t* dcmp_lut() {
   static const int8_t q4_0[16] = {-8, -7, -6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6, 7};
   static const int8_t iq4_nl[16] = {-127, -104, -83, -65, -49, -35, -22, -10, 1, 13, 25, 38, 53, 69, 89, 113};
   static const int8_t mxfp4[16] = {0, 1, 2, 3, 4, 6, 8, 12, 0, -1, -2, -3, -4, -6, -8, -12};
-  return (wtype == GGML_TYPE_Q4_0) ? q4_0 : (wtype == GGML_TYPE_IQ4_NL) ? iq4_nl : mxfp4;
+  // a 3-bit code is q + 4; entries 8..15 are not used
+  static const int8_t q3_k[16] = {-4, -3, -2, -1, 0, 1, 2, 3, 0, 0, 0, 0, 0, 0, 0, 0};
+  return (wtype == GGML_TYPE_Q4_0)   ? q4_0
+       : (wtype == GGML_TYPE_IQ4_NL) ? iq4_nl
+       : (wtype == GGML_TYPE_Q3_K)   ? q3_k
+                                     : mxfp4;
 }
 
 // FNV-1a over y's bits: equal for two engines only if every output matches bit for bit
@@ -304,7 +322,8 @@ int main(int argc, char *argv[]) {
 
   std::vector<uint8_t> w_qs;
   std::vector<uint8_t> w_d;
-  repack_weights(w_blk.data(), h_w.size() / ggml_blck_size(wtype), w_qs, w_d);
+  std::vector<uint8_t> w_sc;
+  repack_weights(w_blk.data(), h_w.size() / ggml_blck_size(wtype), w_qs, w_d, w_sc);
   std::vector<int8_t> x_qs(K);
   std::vector<float> x_d(K / ggml_blck_size(xtype));
   std::vector<int16_t> x_bsums;
@@ -332,6 +351,8 @@ int main(int argc, char *argv[]) {
   std::cout << "Uploading planes" << std::endl;
   upload(&w_qs_buffer, &kernel_arg.w_qs_addr, w_qs.data(), w_qs.size());
   upload(&w_d_buffer, &kernel_arg.w_d_addr, w_d.data(), w_d.size());
+  if (!w_sc.empty())
+    upload(&w_sc_buffer, &kernel_arg.w_sc_addr, w_sc.data(), w_sc.size());
   upload(&x_qs_buffer, &kernel_arg.x_qs_addr, x_qs.data(), x_qs.size());
   upload(&x_d_buffer, &kernel_arg.x_d_addr, x_d.data(), x_d.size() * sizeof(float));
   // vx_enqueue_write reads the host data when it runs, so x16 must outlive the queue

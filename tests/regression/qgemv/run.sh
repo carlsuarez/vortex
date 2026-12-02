@@ -51,6 +51,12 @@ for t in q4_0 iq4_nl mxfp4; do
                 "--type $t --engine $e -m 1 -k 32 --seed 4")
     done
 done
+# the same for the 3-bit format, whose rows are whole 256-weight blocks
+for e in tcu dcmp; do
+    SMOKE+=("--type q3_k --engine $e -m 64 -k 256"
+            "--type q3_k --engine $e -m 37 -k 512 --seed 2"
+            "--type q3_k --engine $e -m 1 -k 256 --seed 4")
+done
 
 build() {  # CONFIGS
     make -s -C tests/regression/qgemv clean

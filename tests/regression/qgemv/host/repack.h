@@ -33,6 +33,12 @@ void repack_q4_k(const Q4K_Block* src, size_t nblocks, uint8_t* qs, Q4K_Scales* 
 // and d together as one 46 B Q3K_Meta, still 110 B per 256 weights.
 void repack_q3_k(const Q3K_Block* src, size_t nblocks, uint8_t* qs, Q3K_Meta* meta);
 
+// Q3_K weights for the tcu and dcmp engines: the three planes of blocks.h, for M rows of K
+// weights (K a multiple of 256). codes holds M * K * 3 / 32 words, scales M * K / 64 * 3
+// bytes and d M * K / 256 fp16, the same 110 B per 256 weights as the format.
+void repack_q3_k_dcmp(const Q3K_Block* src, uint32_t M, uint32_t K, uint32_t* codes,
+                      uint8_t* scales, uint16_t* d);
+
 // Activations. Widening the scales to fp32 is exact, and leaves the kernel converting
 // only the weight scales.
 void repack_q8_0_act(const Q8_Block* src, size_t nblocks, int8_t* qs, float* d);

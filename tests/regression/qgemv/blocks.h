@@ -61,6 +61,19 @@ struct Q3K_Meta {
   uint16_t d;
 };
 
+// Q3_K for the tcu and dcmp engines, still 110 B per 256 weights (3.4375 bits each): three
+// planes, with 3-bit codes = q + 4. A K tile of 8 weights is split between a row's two lanes:
+// lane h takes register pairs h and h + 2 of the tile (weights 2h..2h+1 and 2h+4..2h+5), so
+// every (row, half) of a row is its own code stream, two units (registers) per tile.
+//   codes[row][half][rec][3 words]: a record per 64 weights holds the half's 32 weights as 16
+//     units of two codes (first weight in the low 3 bits). Units 0..14 are the five 6-bit
+//     fields of words 0..2, in order; unit 15 is split over the top two bits of the words,
+//     bit pairs 0, 1 and 2 of its 6 bits in words 0, 1 and 2.
+//   scales[row][rec][3 B]: the record's four sub-block scales, sc = raw 6 bits, LSB first.
+//   d[row][block]: fp16; w = d * (sc - 32) * q.
+static constexpr uint32_t Q3K_REC_WEIGHTS = 64; // K weights per record (per row)
+static constexpr uint32_t Q3K_REC_WORDS = 3;    // code words per record, per half of a row
+
 // Q8_K activations: the K-quants' partner. fp32 scale, plus sums of each 16 quants
 struct Q8K_Block {
   float d;

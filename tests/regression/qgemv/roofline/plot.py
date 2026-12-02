@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Plot the qgemv roofline from sweep.sh's CSV.
 
-  plot.py roofline.csv [outdir]
+  plot.py roofline.csv [more.csv ...] [outdir]
+
+With several CSVs, a later row replaces an earlier one for the same cores, bandwidth, format
+and engine, so a format measured on its own can be added to a full sweep.
 
 Writes roofline.png (one roofline per DRAM bandwidth), bandwidth.png (throughput
 against bandwidth, one panel per format) and summary.md (tables for the README).
@@ -192,8 +195,14 @@ def summary(rows):
 def main():
     if len(sys.argv) < 2:
         sys.exit(__doc__)
-    rows = load(sys.argv[1])
-    outdir = Path(sys.argv[2] if len(sys.argv) > 2 else ".")
+    csvs = [a for a in sys.argv[1:] if a.endswith(".csv")]
+    others = [a for a in sys.argv[1:] if not a.endswith(".csv")]
+    by = {}
+    for path in csvs:
+        for r in load(path):
+            by[(r["cores"], r["bw"], r["type"], r["engine"])] = r
+    rows = list(by.values())
+    outdir = Path(others[0] if others else ".")
     outdir.mkdir(parents=True, exist_ok=True)
     plot_roofline(rows, outdir / "roofline.png")
     plot_bandwidth(rows, outdir / "bandwidth.png")
