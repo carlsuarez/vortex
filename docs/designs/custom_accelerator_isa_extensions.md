@@ -226,6 +226,7 @@ the table in the same change.
 | | | `0x02` | tensor core (WMMA/WGMMA) | R |
 | | | `0x03` | DXA async copy | R |
 | | | `0x04` | packed loads (`vx_packl*`, `funct3` 1–2); `vx_dcmp_ld` (`funct3` 3, DCMP) | R |
+| | | `0x05` | `vx_dcmp_r3` (DCMP): decode the 6-bit field `funct3` (0–4) of register `rs1`, no memory access | R |
 | custom-1 `0x2B` | `funct3` | `0` | `vx_wgather` | R4 |
 | | | `3` | `vx_om_export` | R4 |
 | | | `5` | `vx_tex` | R4 |

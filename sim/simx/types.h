@@ -378,7 +378,8 @@ inline std::ostream &operator<<(std::ostream &os, const MdvType& type) {
 enum class LsuType {
   LOAD,
   STORE,
-  FENCE
+  FENCE,
+  DCMPR // DCMP.R3: two 3-bit codes of a register, decompressed without a memory access
 };
 
 struct IntrLsuArgs {
@@ -403,6 +404,7 @@ inline std::ostream &operator<<(std::ostream &os, const LsuType& type) {
   case LsuType::LOAD:   os << "LOAD"; break;
   case LsuType::STORE:  os << "STORE"; break;
   case LsuType::FENCE:  os << "FENCE"; break;
+  case LsuType::DCMPR:  os << "DCMPR"; break;
   default:
     assert(false);
   }

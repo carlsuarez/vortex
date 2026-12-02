@@ -1,0 +1,95 @@
+# DCMP: weight decompression. DCMP.LD loads a byte of two 4-bit codes and returns two
+# scaled fp16; DCMP.R3 does the same for a 6-bit field, two 3-bit codes, of a register.
+# The apps check every result bit-exactly against a host reference, for scales that reach
+# fp16 subnormals and overflow. The decode datapath also has its own unit test,
+# unittest:hw-dcmp-decode.
+category: isa
+defaults:
+  # the decompression kernels and their presets are rv32
+  xlen:
+  - 32
+  tier: smoke
+  touches: [hw/rtl/core/VX_dcmp_decode.sv, hw/rtl/core/VX_dcmp_dcr.sv, hw/rtl/core/VX_dcmp_unit.sv, hw/rtl/core/VX_lsu_block.sv, hw/rtl/core/VX_decode.sv, sim/simx/lsu_unit.cpp, sim/simx/decode.cpp, sw/kernel/include/vx_intrinsics.h]
+tests:
+- id: dcmp-1
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: dcmp
+  configs: -DVX_CFG_EXT_DCMP_ENABLE
+- id: dcmp-r3-1
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: dcmp_r3
+  configs: -DVX_CFG_EXT_DCMP_ENABLE
+# A DCMP.LD response and a DCMP.R3 in the same cycle: the response gets the decoders.
+- id: dcmp-r3-mixed
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: dcmp_r3
+  args: -m
+  configs: -DVX_CFG_EXT_DCMP_ENABLE
+# A warp wider than the LSU: each instruction is several packets.
+- id: dcmp-r3-nt16-lanes4
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: dcmp_r3
+  args: -m
+  configs: -DVX_CFG_EXT_DCMP_ENABLE -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_LSU_LANES=4
+# Two issue slots sharing one narrow LSU block.
+- id: dcmp-r3-iw2-lanes2
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: dcmp_r3
+  args: -m
+  configs: -DVX_CFG_EXT_DCMP_ENABLE -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_LSU_LANES=2
+
+# ---------------------------------------------------------------------------
+# check: model_parity — SimX vs rtlsim (see core.yaml). Each run is sized to
+# >=~300k cycles so steady-state decode throughput dominates.
+# ---------------------------------------------------------------------------
+
+# DCMP.LD: the load path, its scale slots and the decoder's two extra cycles.
+- id: parity-dcmp
+  check: model_parity
+  via: blackbox
+  app: dcmp
+  args: -n8192
+  configs: -DVX_CFG_EXT_DCMP_ENABLE
+# DCMP.R3: the decode without a memory access, and its share of the decoders and of the
+# result port with DCMP.LD responses.
+- id: parity-dcmp-r3
+  check: model_parity
+  via: blackbox
+  app: dcmp_r3
+  args: -n4096
+  configs: -DVX_CFG_EXT_DCMP_ENABLE
+- id: parity-dcmp-r3-mixed
+  check: model_parity
+  via: blackbox
+  app: dcmp_r3
+  args: -n4096 -m
+  configs: -DVX_CFG_EXT_DCMP_ENABLE
+# The same two instructions with several packets per warp instruction, and with two issue
+# slots feeding one narrow LSU block.
+- id: parity-dcmp-r3-nt16-lanes4
+  check: model_parity
+  via: blackbox
+  app: dcmp_r3
+  args: -n4096 -m
+  configs: -DVX_CFG_EXT_DCMP_ENABLE -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_LSU_LANES=4
+- id: parity-dcmp-r3-iw2-lanes2
+  check: model_parity
+  via: blackbox
+  app: dcmp_r3
+  args: -n4096 -m
+  configs: -DVX_CFG_EXT_DCMP_ENABLE -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_LSU_LANES=2

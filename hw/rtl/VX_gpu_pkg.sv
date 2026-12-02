@@ -514,6 +514,8 @@ package VX_gpu_pkg;
     localparam INST_LSU_SD =     4'b1011; // new for RV64I SD
     // DCMP.LD: an LBU (fmt and size from bits 2:0) whose response is decompressed
     localparam INST_LSU_DCMP =   4'b1100;
+    // DCMP.R3: two 3-bit codes of rs1 decompressed; reads no memory
+    localparam INST_LSU_DCMPR =  4'b1101;
     localparam INST_LSU_FENCE_IO = 4'b1110; // a fence ordering only device (IO) accesses
     localparam INST_LSU_FENCE =  4'b1111;
     localparam INST_LSU_BITS =   4;

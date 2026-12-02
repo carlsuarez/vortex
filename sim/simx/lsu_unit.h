@@ -213,6 +213,17 @@ private:
 	std::array<int8_t, 16> dcmp_lut_ = {};
 
 	uint32_t dcmp_decode(uint8_t byte, uint32_t scale_bits) const;
+
+	// The decoders' pipeline (its input register included): a DCMP.LD response enters it
+	// as it arrives, and so does a DCMP.R3, whose codes come from a register, so it skips
+	// the request queue and loses to a response. Its output shares the result port with
+	// the plain loads, ahead of them. Both flags hold for one cycle of one block.
+	std::vector<SimChannel<instr_trace_t*>> dcmp_pipe_;
+	bool dcmp_rsp_taken_ = false;
+	bool rsp_port_taken_ = false;
+
+	bool process_dcmpr(uint32_t b, instr_trace_t* trace);
+	void drain_dcmpr(uint32_t b);
 #endif
 };
 

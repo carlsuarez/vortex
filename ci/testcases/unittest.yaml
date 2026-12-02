@@ -76,3 +76,9 @@ tests:
     via: script
     run: "make -C hw/unittest/mufu_unit run"
     touches: [hw/rtl/mufu, hw/unittest/mufu_unit, sw/common/mufu.cpp, sw/common/mufu_tables.h]
+  # DCMP decode datapath (VX_dcmp_decode) against the fp32 product and fp16 rounding SimX
+  # does with softfloat: random LUTs, bytes and scales, and fp16's edge cases.
+  - id: hw-dcmp-decode
+    via: script
+    run: "make -C hw/unittest/dcmp_decode run"
+    touches: [hw/rtl/core/VX_dcmp_decode.sv, hw/unittest/dcmp_decode]

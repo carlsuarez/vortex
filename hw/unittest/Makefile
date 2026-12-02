@@ -32,6 +32,7 @@ all:
 	$(MAKE) -C fdivsqrt_unit
 	$(MAKE) -C tex_lerp
 	$(MAKE) -C mufu_unit
+	$(MAKE) -C dcmp_decode
 
 run:
 	$(MAKE) -C generic_queue run
@@ -67,6 +68,7 @@ run:
 	$(MAKE) -C fdivsqrt_unit run
 	$(MAKE) -C tex_lerp run
 	$(MAKE) -C mufu_unit run
+	$(MAKE) -C dcmp_decode run
 
 # FPU arithmetic units only — executed (not just built) so CI gates correctness.
 run-fpu:
@@ -214,3 +216,4 @@ clean:
 	$(MAKE) -C fdivsqrt_unit clean
 	$(MAKE) -C tex_lerp clean
 	$(MAKE) -C mufu_unit clean
+	$(MAKE) -C dcmp_decode clean

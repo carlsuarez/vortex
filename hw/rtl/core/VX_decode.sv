@@ -897,6 +897,22 @@ module VX_decode import
                             default:;
                         endcase
                     end
+                `ifdef VX_CFG_EXT_DCMP_ENABLE
+                    7'h05: begin // DCMP.R3 — 6-bit field funct3 of rs1, rs2 = fp32 scale
+                        if (funct3 <= 3'h4) begin
+                            ex_type              = EX_LSU;
+                            op_type              = INST_OP_BITS'(INST_LSU_DCMPR);
+                            op_args.lsu.is_store = 0;
+                            op_args.lsu.is_float = 1;
+                            op_args.lsu.pack     = 2'b00;
+                            // the field index, where a load keeps its offset
+                            op_args.lsu.offset   = 12'(funct3);
+                            `USED_FREG (rd);
+                            `USED_IREG (rs1);
+                            `USED_IREG (rs2);
+                        end
+                    end
+                `endif
                     default:;
                 endcase
             end

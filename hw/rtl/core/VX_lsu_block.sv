@@ -261,28 +261,36 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
     // it in a table slot whose index rides in the tag.
 `ifdef VX_CFG_EXT_DCMP_ENABLE
     wire req_is_dcmp = (execute_if.data.op_type == INST_LSU_DCMP);
+    // DCMP.R3 reads registers only: it goes to the decompressor, not to memory
+    wire req_is_dcmpr = (execute_if.data.op_type == INST_LSU_DCMPR);
+    wire dcmpr_ready;
     wire [LSU_DCMP_SLOT_BITS-1:0] dcmp_waddr, dcmp_raddr;
     wire dcmp_full;
     wire req_dcmp_stall = req_is_dcmp && dcmp_full;
 `else
+    wire req_is_dcmpr = 1'b0;
+    wire dcmpr_ready = 1'b0;
     wire req_dcmp_stall = 1'b0;
 `endif
 
     assign mem_req_valid = execute_if.valid
+                        && ~req_is_dcmpr
                         && ~req_skip
                         && ~(no_rsp_buf_enable && ~no_rsp_buf_ready)
                         && ~req_dcmp_stall
                         && ~fence_lock;
 
     assign no_rsp_buf_valid = execute_if.valid
+                           && ~req_is_dcmpr
                            && no_rsp_buf_enable
                            && (req_skip || mem_req_ready)
                            && ~fence_lock;
 
-    assign execute_if.ready = (mem_req_ready || req_skip)
+    assign execute_if.ready = req_is_dcmpr ? dcmpr_ready
+                           : ((mem_req_ready || req_skip)
                            && ~(no_rsp_buf_enable && ~no_rsp_buf_ready)
                            && ~req_dcmp_stall
-                           && ~fence_lock;
+                           && ~fence_lock);
 
     assign mem_req_mask = execute_if.data.header.tmask;
 `ifdef VX_CFG_EXT_A_ENABLE
@@ -335,7 +343,7 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
 
     // memory misalignment not supported!
     for (genvar i = 0; i < NUM_LANES; ++i) begin : g_missalign
-        wire lsu_req_fire = execute_if.valid && execute_if.ready;
+        wire lsu_req_fire = execute_if.valid && execute_if.ready && ~req_is_dcmpr;
         `RUNTIME_ASSERT((~lsu_req_fire || ~execute_if.data.header.tmask[i] || req_is_fence || (full_addr[i] % (1 << inst_lsu_wsize(execute_if.data.op_type))) == 0),
             ("%t: misaligned memory access, wid=%0d, PC=0x%0h, addr=0x%0h, wsize=%0d! (#%0d)",
                 $time, execute_if.data.header.wid, to_fullPC(execute_if.data.header.PC), full_addr[i], inst_lsu_wsize(execute_if.data.op_type), execute_if.data.header.uuid))
@@ -580,9 +588,10 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
     wire rsp_is_dcmp = (rsp_op_type == INST_LSU_DCMP);
     wire dcmp_out_valid, dcmp_ready_in;
     lsu_header_t dcmp_out_hdr;
-    wire [NUM_LANES-1:0][31:0] req_scale, dcmp_out_data;
+    wire [NUM_LANES-1:0][31:0] req_scale, req_word, dcmp_out_data;
     for (genvar i = 0; i < NUM_LANES; ++i) begin : g_req_scale
         assign req_scale[i] = execute_if.data.rs2_data[i][31:0];
+        assign req_word[i]  = execute_if.data.rs1_data[i][31:0];
     end
 
     VX_dcmp_unit #(
@@ -603,6 +612,12 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
         .rsp_eop       (mem_rsp_eop),
         .rsp_bytes     (rsp_bytes),
         .rsp_tag_in    (rsp_hdr2),
+        .reg_valid     (execute_if.valid && req_is_dcmpr),
+        .reg_ready     (dcmpr_ready),
+        .reg_field     (execute_if.data.op_args.lsu.offset[2:0]),
+        .reg_word      (req_word),
+        .reg_scale     (req_scale),
+        .reg_tag       (execute_if.data.header),
         .rsp_valid_out (dcmp_out_valid),
         .rsp_ready_out (rsp_buf_ready_in),
         .rsp_data_out  (dcmp_out_data),

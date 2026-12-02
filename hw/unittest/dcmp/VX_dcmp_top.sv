@@ -14,7 +14,8 @@
 `include "VX_define.vh"
 
 // What DCMP adds to a core with one LSU block: the LUT latch and the LSU
-// block's DCMP path, at the configured lane count and pending-request depth.
+// block's DCMP path (DCMP.LD's and DCMP.R3's), at the configured lane count and
+// pending-request depth.
 module VX_dcmp_top import VX_gpu_pkg::*; #(
     parameter NUM_LANES = `VX_CFG_NUM_LSU_LANES,
     parameter SIZE      = `VX_CFG_LSU_PENDING_SIZE,
@@ -38,6 +39,13 @@ module VX_dcmp_top import VX_gpu_pkg::*; #(
     input wire                          rsp_eop,
     input wire [NUM_LANES-1:0][7:0]     rsp_bytes,
     input wire [TAGW-1:0]               rsp_tag_in,
+
+    input wire                          reg_valid,
+    output wire                         reg_ready,
+    input wire [2:0]                    reg_field,
+    input wire [NUM_LANES-1:0][31:0]    reg_word,
+    input wire [NUM_LANES-1:0][31:0]    reg_scale,
+    input wire [TAGW-1:0]               reg_tag,
 
     output wire                         rsp_valid_out,
     input wire                          rsp_ready_out,
@@ -71,6 +79,12 @@ module VX_dcmp_top import VX_gpu_pkg::*; #(
         .rsp_eop       (rsp_eop),
         .rsp_bytes     (rsp_bytes),
         .rsp_tag_in    (rsp_tag_in),
+        .reg_valid     (reg_valid),
+        .reg_ready     (reg_ready),
+        .reg_field     (reg_field),
+        .reg_word      (reg_word),
+        .reg_scale     (reg_scale),
+        .reg_tag       (reg_tag),
         .rsp_valid_out (rsp_valid_out),
         .rsp_ready_out (rsp_ready_out),
         .rsp_data_out  (rsp_data_out),

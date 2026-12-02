@@ -162,6 +162,9 @@ LsuUnit::LsuUnit(const SimContext& ctx, const char* name, Core* core)
 	, rsp_bufs_(VX_CFG_NUM_LSU_BLOCKS, SimChannel<instr_trace_t*>(this, 2))
 	, no_rsp_bufs_(VX_CFG_NUM_LSU_BLOCKS, SimChannel<instr_trace_t*>(this, 2))
 	, pending_loads_(0)
+#ifdef VX_CFG_EXT_DCMP_ENABLE
+	, dcmp_pipe_(VX_CFG_NUM_LSU_BLOCKS, SimChannel<instr_trace_t*>(this, VX_CFG_DCMP_LATENCY))
+#endif
 {
 	// the lane-dispatch skid buffer's ready is registered
 	for (auto& input : Inputs) {
@@ -216,6 +219,40 @@ uint32_t LsuUnit::dcmp_decode(uint8_t byte, uint32_t scale_bits) const {
 		out |= uint32_t(rv_ftoh_s(v_bits, 0, &fflags)) << (16 * h);
 	}
 	return out;
+}
+#endif
+
+#ifdef VX_CFG_EXT_DCMP_ENABLE
+// The decoders' pipeline hands one result per cycle to the result buffer, ahead
+// of the plain loads.
+void LsuUnit::drain_dcmpr(uint32_t b) {
+	auto& pipe = dcmp_pipe_.at(b);
+	if (pipe.empty() || rsp_bufs_.at(b).full())
+		return;
+	rsp_bufs_.at(b).send(pipe.peek(), 1);
+	pipe.pop();
+	rsp_port_taken_ = true;
+}
+
+// A 6-bit field of rs1 holds two 3-bit codes, the byte's two nibbles of DCMP.LD
+// with their top bit clear.
+bool LsuUnit::process_dcmpr(uint32_t b, instr_trace_t* trace) {
+	auto& pipe = dcmp_pipe_.at(b);
+	if (dcmp_rsp_taken_ || pipe.full())
+		return false;
+	uint32_t field = std::get<IntrLsuArgs>(trace->instr_ptr->get_args()).offset;
+	for (uint32_t t = 0; t < VX_CFG_NUM_THREADS; ++t) {
+		if (!trace->tmask.test(t))
+			continue;
+		uint32_t word = uint32_t(trace->src_data.at(0).at(t).u);
+		uint32_t scale_bits = uint32_t(trace->src_data.at(1).at(t).u);
+		uint32_t codes = (word >> (6 * field)) & 0x3f;
+		uint8_t byte = uint8_t((codes & 7) | ((codes >> 3) << 4));
+		trace->dst_data.at(t).u64 = dcmp_decode(byte, scale_bits) | nanbox::box(0, 32);
+	}
+	pipe.send(trace, VX_CFG_DCMP_LATENCY);
+	DT(3, this->name() << " dcmp-r3: " << *trace);
+	return true;
 }
 #endif
 
@@ -382,8 +419,17 @@ void LsuUnit::process_response_step(uint32_t b) {
 	// Every response fragment retires through its own writeback slot, one
 	// per cycle, so a full response buffer backpressures the whole response
 	// stream, not just the final fragment.
+#ifdef VX_CFG_EXT_DCMP_ENABLE
+	// A DCMP.LD response enters the decoders' pipeline, which hands it to the result
+	// buffer later; any other response goes there now, unless the pipeline's result
+	// has the port this cycle.
+	const bool is_dcmp_ld = entry.is_load && entry.lsu_args.dcmp;
+	if (is_dcmp_ld ? dcmp_pipe_.at(b).full() : (output.full() || rsp_port_taken_))
+		return; // stall
+#else
 	if (output.full())
 		return; // stall
+#endif
 	DT(3, this->name() << " mem-rsp: " << lsu_rsp);
 	assert(entry.count != 0);
 
@@ -433,6 +479,7 @@ void LsuUnit::process_response_step(uint32_t b) {
 			if (entry.lsu_args.dcmp) {
 				uint32_t scale_bits = trace->src_data.at(1).at(lane_info.tid).u;
 				dst.u64 = dcmp_decode(uint8_t(read_data), scale_bits) | nanbox::box(0, 32);
+				dcmp_rsp_taken_ = true;
 				continue;
 			}
 #endif
@@ -459,16 +506,17 @@ void LsuUnit::process_response_step(uint32_t b) {
 			state.rsp_tracks.release(track_id);
 		}
 	}
-	uint32_t rsp_delay = 1;
 #ifdef VX_CFG_EXT_DCMP_ENABLE
-	if (entry.is_load && entry.lsu_args.dcmp) {
-		rsp_delay += VX_CFG_DCMP_LATENCY;
-	}
+	auto& sink = is_dcmp_ld ? dcmp_pipe_.at(b) : output;
+	const uint32_t rsp_delay = is_dcmp_ld ? VX_CFG_DCMP_LATENCY : 1;
+#else
+	auto& sink = output;
+	const uint32_t rsp_delay = 1;
 #endif
 	if (is_final && entry.eop) {
 		trace->rsp_tracked = true;
 		trace->rsp_last = rsp_last;
-		output.send(trace, rsp_delay);
+		sink.send(trace, rsp_delay);
 	} else {
 		// A non-final fragment still spends a commit-port slot: it drains
 		// as a writeback-less beat that carries no retirement, so a
@@ -480,7 +528,7 @@ void LsuUnit::process_response_step(uint32_t b) {
 		beat->eop = false;
 		beat->rsp_tracked = true;
 		beat->rsp_last = rsp_last;
-		output.send(beat, rsp_delay);
+		sink.send(beat, rsp_delay);
 	}
 	pending_loads_ -= lsu_rsp.mask.count();
 	lsu_rsp_in.pop();
@@ -513,6 +561,15 @@ void LsuUnit::ingest_inputs(uint32_t b, bool queue_room, uint32_t reads_held) {
 	if (input.empty())
 		return;
 	auto trace = input.peek();
+#ifdef VX_CFG_EXT_DCMP_ENABLE
+	if (auto dcmpr_tag = std::get_if<LsuType>(&trace->op_type);
+	    dcmpr_tag && *dcmpr_tag == LsuType::DCMPR) {
+		if (this->process_dcmpr(b, trace)) {
+			input.pop();
+		}
+		return;
+	}
+#endif
 	// Hold a fence at the input head until req_queue is empty so the
 	// fence becomes the next dispatched item — preserves total
 	// barrier semantics on a per-block basis.
@@ -890,7 +947,14 @@ void LsuUnit::on_tick() {
 		auto& state = states_.at(b);
 		bool queue_room = !state.req_queue.full();
 		uint32_t reads_held = state.pending_reqs.size() + state.staged_reads;
+	#ifdef VX_CFG_EXT_DCMP_ENABLE
+		dcmp_rsp_taken_ = false;
+		rsp_port_taken_ = false;
+	#endif
 		this->arbitrate_results(b);
+	#ifdef VX_CFG_EXT_DCMP_ENABLE
+		this->drain_dcmpr(b);
+	#endif
 		this->process_response_step(b);
 		this->process_request_step(b);
 		this->ingest_inputs(b, queue_room, reads_held);

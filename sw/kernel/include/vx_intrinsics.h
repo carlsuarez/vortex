@@ -662,6 +662,22 @@ inline float vx_dcmp_ld(const void* addr, float scale) {
 
 #ifdef __cplusplus
 
+// Decompress one 6-bit field of a register word (K = 0..4) without a memory access:
+// its two 3-bit codes index LUT entries 0..7, as vx_dcmp_ld's 4-bit codes index all 16.
+// fd = bitcast<float>( fp16(LUT[(word >> (6 * K + 3)) & 7] * scale) << 16
+//                    | fp16(LUT[(word >> (6 * K)) & 7] * scale));
+template <uint32_t K>
+__attribute__((always_inline)) inline float vx_dcmp_r3(uint32_t word, float scale) {
+    static_assert(K <= 4, "a 32-bit word holds five 6-bit fields");
+    float out;
+    uint32_t scale_bits;
+    __builtin_memcpy(&scale_bits, &scale, sizeof(scale_bits));
+    __asm__ (
+        ".insn r %1, %2, 5, %0, %3, %4" : "=f"(out) : "i"(RISCV_CUSTOM0), "i"(K), "r"(word), "r"(scale_bits)
+    );
+    return out;
+}
+
 #if defined(VX_CFG_EXT_LDST_WIDE_ENABLE) || defined(VX_CFG_EXT_LDST_MATRIX_ENABLE)
 // FP register lists for the register-pinned operands of the wide and matrix
 // loads and stores; a list expands before the emitter splits it into names.

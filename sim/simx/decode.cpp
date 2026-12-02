@@ -372,6 +372,8 @@ static op_string_t op_string(const Instr &instr) {
         }
       }
       case LsuType::FENCE: return {"FENCE", ""};
+      case LsuType::DCMPR:
+        return {"DCMP.R3", std::to_string(std::get<IntrLsuArgs>(instrArgs).offset)};
       default:
         std::abort();
       }
@@ -1119,6 +1121,20 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid) {
       }
       instr->set_macro_op();
     } break;
+  #ifdef VX_CFG_EXT_DCMP_ENABLE
+    case 5: { // vx_dcmp_r3: 6-bit field funct3 of rs1 holds two 3-bit codes; rs2 = fp32 scale
+      if (funct3 > 4) {
+        std::abort();
+      }
+      instr->set_fu_type(FUType::LSU);
+      instr->set_op_type(LsuType::DCMPR);
+      instr->set_dest_reg(rd, RegType::Float);
+      instr->set_src_reg(0, rs1, RegType::Integer);
+      instr->set_src_reg(1, rs2, RegType::Integer);
+      // the field index, where a load keeps its offset
+      instr->set_args(IntrLsuArgs{/*width*/ 0, /*stride*/ 0, int32_t(funct3)});
+    } break;
+  #endif
     default:
       std::abort();
     }
