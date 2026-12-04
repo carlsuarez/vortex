@@ -5,7 +5,7 @@ PROJECT := qgemv
 
 SRC_DIR := $(VORTEX_HOME)/tests/regression/$(PROJECT)
 
-SRCS := $(SRC_DIR)/main.cpp $(SRC_DIR)/host/repack.cpp
+SRCS := $(SRC_DIR)/main.cpp $(SRC_DIR)/host/repack.cpp $(SRC_DIR)/host/prepare.cpp
 
 VX_SRCS := $(SRC_DIR)/kernel.cpp
 
