@@ -30,7 +30,7 @@ case "$PWD/" in
 esac
 
 opts=(-i -w "$dir")
-for v in CONFIGS LD_LIBRARY_PATH PKG_CONFIG_PATH VORTEX_DRIVER GGML_VORTEX_KERNEL GGML_VORTEX_ENGINE; do
+for v in CONFIGS LD_LIBRARY_PATH PKG_CONFIG_PATH VORTEX_DRIVER GGML_VORTEX_KERNEL GGML_VORTEX_ENGINE GGML_VORTEX_VERBOSE; do
     [ -n "${!v+x}" ] && opts+=(-e "$v")
 done
 [ $# -eq 0 ] && set -- bash
