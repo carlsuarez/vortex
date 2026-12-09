@@ -18,7 +18,7 @@ One line per point, against DECA (Gerogiannis et al., MICRO 2025). Numbers are f
 - The LUT is per-dispatch state in four DCRs (VX_DCR_DCMP_LUT0..3); the scale rides in rs2 as fp32, kept per request in a slot table until the response returns.
 - Platform: an 8-core Vortex in SimX with a swept DRAM model (64 to 0.4 B/cycle), not a 56-core Sapphire Rapids with HBM; batch 1 GEMV only.
 - Formats: ggml's Q8_0, Q4_0, IQ4_NL, MXFP4, Q4_K, Q3_K, not DECA's BF8/MXFP4 with bitmask sparsity; no sparsity.
-- Area is ASAP7 (yosys + OpenSTA, 800 MHz target), not DECA's 7 nm flow: the decompressor adds 2,594 um2 (+7.2%) to a 4-thread core (36,222 -> 38,816 um2 cells) and costs 1.2% Fmax (657.7 -> 649.9 MHz).
+- Area is ASAP7 (yosys + OpenSTA, 800 MHz target), not DECA's 7 nm flow: the decompressor adds 2,594 um2 (+7.2%) to a 4-thread core (36,222 -> 38,816 um2 cells) and costs 0.3% Fmax (651.6 -> 649.9 MHz).
 - Token matching was first checked by emulating the engines' arithmetic on the host (tokens/, bit-exact against SimX on 16 shapes), then on Vortex through the ggml-vortex backend (below).
 - llama.cpp runs on Vortex through an ACCEL backend (ggml-vortex/): weights stay host-side in ggml's layout and are uploaded as planes on first use, activations are quantized on the host per column, and every op but the quantized MUL_MAT runs on the CPU. stories15M's output layer is kept on the CPU (f16), so Vortex covers ~40% of the MACs.
 
@@ -28,12 +28,12 @@ One line per point, against DECA (Gerogiannis et al., MICRO 2025). Numbers are f
 - The 3-bit decompressor does not win at low bandwidth: at 0.4 B/cycle Q3_K scalar (0.52 weights/cycle) beats every dcmp engine (0.47-0.49); Q3_K dcmp reaches 53% of peak bandwidth there against 58% for scalar.
 - The decoder's input is registered (VX_CFG_DCMP_LATENCY = 3): without it the register path made the multiply the core's critical path (core Fmax 584.9 MHz).
 - Token matching: greedy 16 tokens of stories15M with the engines' fp16 arithmetic match ggml's CPU path on 9/10 prompts (Q8_0), 7/10 (Q4_0), 7/10 (IQ4_NL); all 8 differing steps had a top-2 logit gap of 0.004-0.19 against logit shifts of 0.22-0.33 (near-ties).
-- End to end on Vortex (SimX, 8 cores, 64 B/cycle): llama-simple's 16 greedy tokens of stories15M match the CPU-only build for Q8_0 (scalar, tcu) and Q4_0 (scalar, tcu, dcmp). Q4_0 dcmp takes 2.47 M cycles per token for Vortex's matrices, 1.57x fewer than Q4_0 scalar and 3.4x fewer than Q4_0 tcu (ggml-vortex/README.md).
+- End to end on Vortex (SimX, 8 cores, 64 B/cycle): llama-simple's 16 greedy tokens of stories15M match the CPU-only build for Q8_0 (scalar, tcu) and Q4_0 (scalar, tcu, dcmp). Q4_0 dcmp takes 2.22 M cycles per token for Vortex's matrices, 1.74x fewer than Q4_0 scalar and 3.8x fewer than Q4_0 tcu (ggml-vortex/README.md).
 - test-backend-ops MUL_MAT on VORTEX0 (m=16 cases): scalar 107/107, tcu 87/87, dcmp 65/65.
 - SimX/RTL parity for both instructions is a CI gate (ci/testcases/isa/dcmp.yaml): equal retired instructions, cycles within 0.02-0.23%.
 
 ## Caveats
 
 - roofline.csv is one sweep of all 90 runs (2026-12-01); the 2026-11-14 dcmp rows did not reproduce on the newer tree (11% fewer cycles now for q4_0 dcmp at 64 B/cycle; cause not found).
-- tokens/s (roofline/results/tokens.md) scales the GEMV sweep by 15.19 M weights per token at 800 MHz; it is an estimate. ggml-vortex/README.md has the measured decode cycles for stories15M, whose small matrices run at 0.71-2.42 weights/cycle against the sweep's 0.82-3.99.
+- tokens/s (roofline/results/tokens.md) scales the GEMV sweep by 15.19 M weights per token at 800 MHz; it is an estimate. ggml-vortex/README.md has the measured decode cycles for stories15M, whose small matrices run at 0.71-2.69 weights/cycle against the sweep's 0.82-3.99.
 - K-quants need rows of 256; stories15M's 288-wide rows fall back, so Q3_K/Q4_K numbers come from harness shapes only.

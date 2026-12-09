@@ -57,12 +57,12 @@ These runs used the 8-core roofline configuration above (64 B/cycle).
 
 | model | engine | weights/cycle | cycles per token | tokens/s at 800 MHz (Vortex part) |
 |---|---|---|---|---|
-| Q4_0 | dcmp | 2.42 | 2.47 M | 324 |
-| Q8_0 | scalar | 1.92 | 3.11 M | 257 |
+| Q4_0 | dcmp | 2.69 | 2.22 M | 360 |
+| Q8_0 | scalar | 1.91 | 3.12 M | 256 |
 | Q4_0 | scalar | 1.54 | 3.87 M | 207 |
-| Q8_0 | tcu | 0.80 | 7.45 M | 107 |
-| Q4_0 | tcu | 0.71 | 8.41 M | 95 |
+| Q8_0 | tcu | 0.80 | 7.46 M | 107 |
+| Q4_0 | tcu | 0.71 | 8.43 M | 95 |
 
 Each run made 828 launches over 116.8 M weights: the 5-token prompt, then 15 decode steps. Cycles per token is total cycles × 5.97 M / 116.8 M. The rates sit below the roofline's (q4_0 dcmp: 3.99 weights/cycle at M=1024, K=2048) because stories15M's 288-row matrices leave each launch's fixed cost a larger share.
 
-A 16-token run takes 1 to 2 h of SimX wall time per engine.
+Numbers are from a fresh clone of commit 3c80d27bd (2026-12-08); an earlier local build gave 2.47 M for Q4_0 dcmp and the same other rows within 0.5%. A 16-token run takes 15 to 27 min of SimX wall time on a 16-core machine (1 to 2 h with five runs sharing a laptop).
